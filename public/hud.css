@@ -856,6 +856,51 @@
   background: var(--backdrop);
 }
 
+#tutorial-dialog {
+  width: min(calc(680px * var(--ui-scale, 1)), calc(100vw - 32px));
+  max-height: 88vh;
+  overflow: auto;
+  padding: 18px;
+  background: var(--panel);
+  color: var(--parchment);
+  border: var(--panel-slice) solid transparent;
+  border-image: url("/assets/sprites/ui_panel.png") 5 fill stretch;
+  font-family: var(--font-ui);
+  font-size: calc(10px * var(--ui-scale, 1));
+  line-height: 1.6;
+}
+
+#tutorial-dialog::backdrop {
+  background: var(--backdrop);
+}
+
+#tutorial-dialog h3 {
+  margin: 14px 0 5px;
+  color: var(--gold);
+  font-size: 1em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.tutorial-body ul {
+  margin: 4px 0 8px 16px;
+  padding: 0;
+}
+
+.tutorial-body li {
+  margin: 3px 0;
+  color: var(--parchment);
+}
+
+.tutorial-body kbd {
+  padding: 1px 4px;
+  background: var(--ink-soft);
+  border: 1px solid var(--brown);
+  border-radius: 3px;
+  color: var(--gold);
+  font-family: inherit;
+}
+
 .pause-head {
   display: flex;
   align-items: center;

@@ -59,7 +59,7 @@ pub fn routes(depth: usize) -> &'static [Route] {
                 (-10., 36.),
                 (0., 40.),
             ],
-            &[(0., 40.), (23., 28.), (34., 22.), (36., 8.)],
+            &[(0., 40.), (23., 28.), (34., 22.), (5., -20.)],
         ],
         1 => &[
             &[
@@ -72,7 +72,7 @@ pub fn routes(depth: usize) -> &'static [Route] {
                 (-14., 25.),
                 (0., 25.),
             ],
-            &[(0., 40.), (12., 33.), (25., 31.), (34., 20.), (36., 8.)],
+            &[(0., 40.), (12., 33.), (25., 31.), (34., 20.), (5., -20.)],
         ],
         2 => &[
             &[
@@ -126,11 +126,11 @@ pub fn routes(depth: usize) -> &'static [Route] {
                 (30., -27.),
                 (40., -12.),
             ],
-            &[(0., 40.), (16., 38.), (30., 28.), (36., 8.)],
+            &[(0., 40.), (16., 38.), (30., 28.), (5., -20.)],
         ],
     }
 }
-pub const LINK: Route = &[(36., 8.), (40., -12.)];
+pub const LINK: Route = &[(5., -20.), (40., -12.)];
 pub fn near_path(depth: usize, p: Vec2, r: f32) -> bool {
     routes(depth).iter().copied().chain([LINK]).any(|route| {
         route.windows(2).any(|seg| {
@@ -148,6 +148,8 @@ pub fn reserved(x: f32, z: f32) -> bool {
         || (x.abs() < 12. && z.abs() < 10.)
         || ((x - 42.).abs() < 12. && (z - 38.).abs() < 10.)
         || (x + 96.).hypot(z - 24.) < 13.
+        || (x - 24.).hypot(z - 12.) < 10.
+        || (x + 36.).hypot(z - 24.) < 9.
 }
 pub fn village_floor(c: &mut Canvas, cam: &Camera, l: f32) {
     let area = |c: &mut Canvas, x, z, w, h, col| {

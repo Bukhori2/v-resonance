@@ -1,5 +1,6 @@
 //! Local light pools and deterministic particles. They never use gameplay RNG.
 use crate::{
+    math::Vec2,
     render::{Camera, Canvas},
     weather::WeatherState::*,
     world::World,
@@ -23,6 +24,63 @@ pub fn glow(c: &mut Canvas, x: f32, y: f32, r: f32, color: [u8; 3], power: f32) 
         }
     }
 }
+/// Vignette + color grading dingin untuk monster zone (barat sungai dan Abyss).
+///
+/// Perubahan palet dihitung per-piksel berdasarkan koordinat dunia sehingga
+/// batas aman/monster terlihat jelas dari sisi safe zone sekalipun.
+pub fn monster_mood(c: &mut Canvas, w: &World, cam: &Camera) {
+    let projection = cam.projection();
+    let (view_w, view_h) = (c.w as f32, c.h as f32);
+    // Cepat lewati frame yang seluruh sudutnya berada di safe zone.
+    let mut max_monster = 0.0f32;
+    for (sx, sy) in [
+        (-view_w / 2.0, -view_h / 2.0),
+        (view_w / 2.0, -view_h / 2.0),
+        (-view_w / 2.0, view_h / 2.0),
+        (view_w / 2.0, view_h / 2.0),
+    ] {
+        let local = projection.unapply(Vec2::new(sx, sy));
+        max_monster = max_monster.max(w.monster_factor_at(cam.focus.x + local.x));
+    }
+    if max_monster <= 0.01 {
+        return;
+    }
+    let cx = (view_w - 1.0) / 2.0;
+    let cy = (view_h - 1.0) / 2.0;
+    let inv_x = 1.0 / cx.max(1.0);
+    let inv_y = 1.0 / cy.max(1.0);
+    for y in 0..c.h {
+        let dy = (y as f32 - cy) * inv_y;
+        for x in 0..c.w {
+            let local = projection.unapply(Vec2::new(
+                x as f32 + 0.5 - view_w / 2.0,
+                y as f32 + 0.5 - view_h / 2.0,
+            ));
+            let wx = cam.focus.x + local.x;
+            let m = w.monster_factor_at(wx);
+            if m <= 0.01 {
+                continue;
+            }
+            let dx = (x as f32 - cx) * inv_x;
+            let r = (dx * dx + dy * dy).sqrt().min(1.0);
+            let i = (y * c.w + x) * 4;
+            let r0 = c.pixels[i] as f32;
+            let g0 = c.pixels[i + 1] as f32;
+            let b0 = c.pixels[i + 2] as f32;
+            let luma = 0.30 * r0 + 0.60 * g0 + 0.10 * b0;
+            // Palet monster: biru-ungu dingin, kontras tetap terjaga.
+            let pr = luma * 0.54 + 8.0;
+            let pg = luma * 0.64 + 6.0;
+            let pb = luma * 0.82 + 18.0;
+            let shade = 1.0 - m * (0.10 + 0.32 * r * r);
+            let mix = m * 0.78;
+            c.pixels[i] = ((r0 * (1.0 - mix) + pr * mix) * shade).min(255.0) as u8;
+            c.pixels[i + 1] = ((g0 * (1.0 - mix) + pg * mix) * shade).min(255.0) as u8;
+            c.pixels[i + 2] = ((b0 * (1.0 - mix) + pb * mix) * shade).min(255.0) as u8;
+        }
+    }
+}
+
 pub fn draw(c: &mut Canvas, w: &World, cam: &Camera) {
     let t = w.elapsed;
     let weather = w.weather.state();

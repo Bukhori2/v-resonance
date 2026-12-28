@@ -23,10 +23,10 @@ pub const SITES: [(&str, &str, f32, f32); 6] = [
     ),
 ];
 pub const ARCH: Vec2 = Vec2::new(40.0, -12.0);
-pub const PRISM: Vec2 = Vec2::new(36.0, 8.0);
+pub const PRISM: Vec2 = Vec2::new(5.0, -20.0);
 pub const RULES: [&str; 5] = [
     "Akar: lajur luar memperlambat langkah",
-    "Arus: lajur luar mendorong ke timur",
+    "Arus: lajur luar menarik kembali ke jalur tengah",
     "Bara: hemat stamina di lajur luar",
     "Es: kaki meluncur di lajur luar",
     "Bayangan: stamina pulih hanya di jalan tengah",
@@ -34,7 +34,7 @@ pub const RULES: [&str; 5] = [
 pub const OBJECTIVES: [&str; 5] = [
     "Temui Mira untuk menerima pesanan ekspedisi.",
     "Bawa 2 gandum kepada Toran untuk merakit kompas.",
-    "Selaraskan prisma di jalur timur Abyss.",
+    "Selaraskan prisma di dekat altar Abyss.",
     "Kembali ke Mira untuk menerima 12 koin dan 1 ramuan.",
     "Pesanan ekspedisi selesai.",
 ];
@@ -51,6 +51,8 @@ pub struct Journal {
     pub prism: [bool; 5],
     pub stamina: f32,
     pub facing: Vec2,
+    pub hub_seen: [bool; 6],
+    pub tutorial_seen: bool,
 }
 impl Default for Journal {
     fn default() -> Self {
@@ -65,6 +67,8 @@ impl Default for Journal {
             prism: [false; 5],
             stamina: 100.,
             facing: Vec2::new(1., 0.),
+            hub_seen: [false; 6],
+            tutorial_seen: false,
         }
     }
 }
@@ -218,7 +222,7 @@ impl World {
     }
     pub fn field_info(&self) -> Value {
         let j = &self.journal;
-        json!({"room":self.room().map(|h|h.name),"boss":self.enemies.iter().find(|e|e.boss).map(|e|(e.hp,crate::depth::layer(self.depth).boss_hp)),"abyss":self.in_abyss,"x":self.player.pos.x,"z":self.player.pos.y,"face":j.facing,"stamina":j.stamina,"marker":j.marker,"sites":SITES,"visited":j.visited,"contract":OBJECTIVES[j.contract.min(4) as usize],"crop":j.crop,"clinic":j.clinic,"rule":RULES[self.depth],"nearPrism":self.near_prism(),"target":self.prism_target(),"cleared":j.prism[self.depth],"bridge":self.bridge.open,"portal":[crate::world::PORTAL_X,crate::world::PORTAL_Z],"roads":crate::scene::VILLAGE_ROADS,"river":[self.river.center_x,self.river.half_width,crate::river::BRIDGE_Z],"farm":[self.plots[0].x,self.plots[0].z],"abyssSites":[[0.,crate::world::ABYSS_EXIT_Z],[0.,crate::world::ABYSS_ALTAR_Z],[PRISM.x,PRISM.y],[ARCH.x,ARCH.y]],"limit":if self.in_abyss{ABYSS_LIMIT}else{WORLD_LIMIT}})
+        json!({"room":self.room().map(|h|h.name),"hub":self.journal.visit.is_some_and(|v| crate::hub::is_hub_id(v.id)),"hubDemo":crate::hub::demo_index(self.journal.visit.map(|v| v.id).unwrap_or(0)),"hubPortal":[crate::hub::HUB_PORTAL.0, crate::hub::HUB_PORTAL.1],"hubSeen":j.hub_seen,"tutorialSeen":j.tutorial_seen,"hubStations":crate::hub::station_list_json(),"hubFeet":self.journal.visit.filter(|v| crate::hub::is_hub_id(v.id)).map(|v| [v.feet.x, v.feet.y]),"boss":self.enemies.iter().find(|e|e.boss).map(|e|(e.hp,crate::depth::layer(self.depth).boss_hp)),"abyss":self.in_abyss,"x":self.player.pos.x,"z":self.player.pos.y,"face":j.facing,"stamina":j.stamina,"marker":j.marker,"sites":SITES,"visited":j.visited,"contract":OBJECTIVES[j.contract.min(4) as usize],"crop":j.crop,"clinic":j.clinic,"rule":RULES[self.depth],"nearPrism":self.near_prism(),"target":self.prism_target(),"cleared":j.prism[self.depth],"bridge":self.bridge.open,"portal":[crate::world::PORTAL_X,crate::world::PORTAL_Z],"roads":crate::scene::VILLAGE_ROADS,"river":[self.river.center_x,self.river.half_width,crate::river::BRIDGE_Z],"farm":[self.plots[0].x,self.plots[0].z],"abyssSites":[[0.,crate::world::ABYSS_EXIT_Z],[0.,crate::world::ABYSS_ALTAR_Z],[PRISM.x,PRISM.y],[ARCH.x,ARCH.y]],"limit":if self.in_abyss{ABYSS_LIMIT}else{WORLD_LIMIT},"echoReady":self.explore_cd <= 0.0})
     }
 }
 
@@ -292,6 +296,7 @@ mod expedition_tests {
     fn dodge_distance_is_independent_of_direction_and_tick_size() {
         fn distance(mask: u8, dt: f32) -> f32 {
             let mut w = World::new();
+            w.in_abyss = true;
             w.set_input(mask);
             w.dodge();
             w.dodge();

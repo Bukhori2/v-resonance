@@ -9,6 +9,8 @@ const SIDE: usize = 48;
 const COUNT: usize = 8;
 // Telapak kaki pada y=40. Sisakan delapan piksel untuk efek di bawah kaki.
 pub const FEET_OFFSET: f32 = 40. - SIDE as f32 * 0.5;
+/// Skala karakter Lumi di dunia agar proporsional dengan NPC LPC (frame 64px × 0.41).
+pub const CHARACTER_SCALE: f32 = 0.62;
 type Atlas = [[Sprite; COUNT]; COUNT];
 
 pub struct Lumi {

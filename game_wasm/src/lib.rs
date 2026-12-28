@@ -11,10 +11,12 @@ mod depth;
 mod dungeon;
 mod expedition;
 mod gate;
+mod hub;
 mod interior;
 mod landscape;
 mod lumi;
 mod math;
+mod obstacles;
 mod render;
 mod river;
 mod save;
@@ -87,6 +89,11 @@ impl GameEngine {
 
     pub fn attack(&mut self) {
         self.world.attack();
+    }
+
+    /// Serangan yang mengembalikan apakah benar-benar dimulai (cooldown).
+    pub fn try_attack(&mut self) -> bool {
+        self.world.try_attack()
     }
 
     pub fn lumi_trial() -> Self {
@@ -256,6 +263,14 @@ impl GameEngine {
         self.world.solve_prism(axis, turns, reflect, scale)
     }
     pub fn get_depth_name(&self) -> String {
+        if let Some(v) = self.world.journal.visit {
+            if v.id == hub::HUB_ID {
+                return hub::HUB_NAME.to_string();
+            }
+            if let Some(idx) = hub::demo_index(v.id) {
+                return format!("Ruang Resonansi · {}", hub::STATIONS[idx].title);
+            }
+        }
         if let Some(h) = self.world.room() {
             return h.name.to_string();
         }
@@ -270,6 +285,16 @@ impl GameEngine {
         } else {
             "Desa".into()
         }
+    }
+
+    /// Apakah panduan mekanik sudah pernah ditutup/dilihat pemain.
+    pub fn tutorial_seen(&self) -> bool {
+        self.world.journal.tutorial_seen
+    }
+
+    /// Tandai panduan mekanik sudah dilihat (disimpan pada autosave berikut).
+    pub fn dismiss_tutorial(&mut self) {
+        self.world.journal.tutorial_seen = true;
     }
 
     pub fn get_ending_label(&self) -> String {
@@ -485,6 +510,15 @@ impl GameEngine {
             },
             "quest": self.world.quests.active_summary(),
             "ending": self.world.ending.label(),
+            "hub": {
+                "stations": hub::station_list_json(),
+                "seen": self.world.journal.hub_seen,
+                "last": self.world.hub_last.as_ref().map(|(idx, text)| serde_json::json!({
+                    "topic": hub::STATIONS[*idx].topic,
+                    "title": hub::STATIONS[*idx].title,
+                    "text": text,
+                })),
+            },
         });
         json.to_string()
     }
@@ -575,14 +609,29 @@ mod tests {
         assert!(g.load_json(
             r#"{"version":4,"in_abyss":true,"px":9,"pz":2,"expedition":{"marker":[false,-24,6]}}"#
         ));
-        assert!(g.world.near_prism());
+        assert!((g.world.player.pos.x - 36.0).abs() < 1e-4);
+        assert!((g.world.player.pos.y - 8.0).abs() < 1e-4);
+        assert!(g.world.in_abyss);
         assert_eq!(g.world.journal.marker, Some((false, -96., 24.)));
         let upgraded = g.save_json();
         assert!(g.load_json(&upgraded));
-        assert!(g.world.near_prism());
+        assert!((g.world.player.pos.x - 36.0).abs() < 1e-4);
+        assert!((g.world.player.pos.y - 8.0).abs() < 1e-4);
         assert_eq!(g.world.journal.marker, Some((false, -96., 24.)));
         assert_eq!(world::ABYSS_LIMIT * 2., 112.);
         assert_eq!(world::WORLD_LIMIT * 2., 608.);
+    }
+
+    #[test]
+    fn tutorial_seen_tersimpan_dalam_journal() {
+        let mut engine = GameEngine::new();
+        assert!(!engine.tutorial_seen());
+        engine.dismiss_tutorial();
+        assert!(engine.tutorial_seen());
+        let json = engine.save_json();
+        let mut fresh = GameEngine::new();
+        assert!(fresh.load_json(&json));
+        assert!(fresh.tutorial_seen());
     }
 
     #[test]

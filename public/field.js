@@ -4,6 +4,25 @@ export function setupJournal(getEngine,onOpen){
   let state, points=[];
   const info=()=>JSON.parse(getEngine().field_info());
   function map(){
+    if(state.hub){
+      const demo=state.hubDemo;
+      const sx=420/320, sy=420/180;
+      ctx.fillStyle='#1c2238';ctx.fillRect(0,0,420,420);
+      ctx.fillStyle='#3a3858';ctx.fillRect(0,0,420,80*sy);
+      ctx.fillStyle='#4a4868';ctx.fillRect(24*sx,84*sy,272*sx,72*sy);
+      ctx.fillStyle='#967a52';ctx.fillRect(132*sx,150*sy,56*sx,22*sy);
+      ctx.font='bold 11px system-ui';ctx.textBaseline='middle';
+      state.hubStations.forEach((s,i)=>{
+        if(demo!=null&&i!==demo)return;
+        const xx=s.x*sx, yy=s.y*sy;
+        ctx.fillStyle=(state.hubSeen&&state.hubSeen[i])?'#a6f2c8':'#d6cbd8';
+        ctx.fillRect(xx-9,yy-7,18,14);
+        ctx.fillStyle='#f5edf7';
+        ctx.fillText(s.topic,xx-14,yy+20);
+      });
+      if(state.hubFeet){ctx.beginPath();ctx.arc(state.hubFeet[0]*sx,state.hubFeet[1]*sy,6,0,Math.PI*2);ctx.fillStyle='#fff';ctx.fill();}
+      return;
+    }
     const {limit,abyss,face,x,z,marker}=state, unit=420/(2*limit+8), pos=n=>210+n*unit;
     ctx.fillStyle=abyss?'#3d354d':'#47654f';ctx.fillRect(0,0,420,420);
     const rect=(x,z,w,h,color)=>{ctx.fillStyle=color;ctx.fillRect(pos(x-w),pos(z-h),2*w*unit,2*h*unit);};
@@ -54,21 +73,39 @@ export function setupJournal(getEngine,onOpen){
   }
   function refresh(){
     state=info();state.layout=JSON.parse(getEngine().landscape_json());const npcs=JSON.parse(getEngine().get_npcs_json());
-    points=state.abyss?['Pulang','Altar','Prisma','Gerbang'].map((name,i)=>[name,...state.abyssSites[i]]):
-      [...state.sites.map(s=>[s[0],s[2],s[3]]),['Portal Abyss',...state.portal],['Kebun',...state.farm],['Jembatan',state.river[0],state.river[2]],...npcs.map(n=>[n.name,n.x,n.z])];
-    points.push(...state.layout.stops);
-    if(!state.abyss){
+    points=state.hub?[]:
+      state.abyss?['Pulang','Altar','Prisma','Gerbang'].map((name,i)=>[name,...state.abyssSites[i]]):
+      [...state.sites.map(s=>[s[0],s[2],s[3]]),['Portal Abyss',...state.portal],['Ruang Resonansi',...state.hubPortal],['Kebun',...state.farm],['Jembatan',state.river[0],state.river[2]],...npcs.map(n=>[n.name,n.x,n.z])];
+    if(!state.hub)points.push(...state.layout.stops);
+    if(!state.abyss&&!state.hub){
       for(const [name,x,z] of JSON.parse(getEngine().entrances_json())){
         points.push([name+' ('+x+', '+z+')',x,z]);
       }
     }
-    el('map-title').textContent=state.room || (state.abyss?'Peta Abyss':'Peta desa');
-    el('door-hint').hidden=state.abyss;
-    el('contract').textContent=state.contract+(!state.bridge && !state.abyss?' Jembatan: susun basis di tepi timur sungai untuk mencapai portal.':'');
+    const demo=state.hubDemo;
+    const demoTopic=demo!=null&&state.hubStations[demo]?state.hubStations[demo]:null;
+    el('map-title').textContent=state.hub?(demoTopic?'Ruang demo · '+demoTopic.title:'Ruang Resonansi'):(state.room || (state.abyss?'Peta Abyss':'Peta desa'));
+    el('door-hint').hidden=state.abyss||state.hub;
+    el('contract').textContent=demoTopic
+      ? (demoTopic.topic+' · '+demoTopic.title+' — '+demoTopic.short+'. Dekati objek demo lalu tekan E untuk mencoba mekaniknya; kembali lewat karpet selatan.')
+      : (state.hub?'Ruang Resonansi · enam portal demo aljabar linear. Tekan E di portal untuk masuk ke ruang demo; detail hasil ada di codex (C).':(state.contract+(!state.bridge && !state.abyss?' Jembatan: susun basis di tepi sungai untuk mencapai portal.':'')));
     const select=el('landmark'),previous=select.selectedIndex;select.replaceChildren();
     points.forEach(([name],i)=>select.add(new Option((i+1)+' · '+name,i)));select.selectedIndex=Math.max(0,previous);
-    const districts=el('districts');districts.replaceChildren();el('region-title').textContent=state.abyss?'Aturan lapisan':'Permukiman dan perjalanan cepat';
-    if(state.abyss){districts.textContent=state.rule+'. Altar: 3 kristal untuk gelombang, lalu boss. Kalah mengembalikanmu ke desa. Prisma timur: 3 kristal dan gerbang pintas ke altar per lapisan. Panah menandai penyeruduk, wajik menandai penembak, perisai menandai penjaga. Serang penjaga saat simbolnya menjadi garis.';}
+    const districts=el('districts');districts.replaceChildren();el('region-title').textContent=state.hub?(demoTopic?'Ruang demo':'Portal demo'):(state.abyss?'Aturan lapisan':'Permukiman dan perjalanan cepat');
+    if(state.hub){
+      state.hubStations.forEach((s,i)=>{
+        if(demoTopic&&i!==demo)return;
+        const p=document.createElement('p');
+        p.textContent=(state.hubSeen&&state.hubSeen[i]?'✓ ':'· ')+s.topic+' · '+s.title+' — '+s.short;
+        districts.append(p);
+      });
+      if(demoTopic){
+        const p=document.createElement('p');
+        p.textContent='Kembali lewat karpet selatan (E). Demo memakai logika permainan yang sama dengan dunia utama; hasil perhitungan lengkap ada di codex C.';
+        districts.append(p);
+      }
+    }
+    else if(state.abyss){districts.textContent=state.rule+'. Altar butuh prisma lapisan ini selaras (M di dekat altar). Altar: 3 kristal untuk gelombang, lalu boss. Kalah mengembalikanmu ke desa. Prisma: 3 kristal dan gerbang pintas ke altar per lapisan. Panah menandai penyeruduk, wajik menandai penembak, perisai menandai penjaga. Serang penjaga saat simbolnya menjadi garis.';}
     else{
       state.sites.forEach(([name,service],i)=>{
         const p=document.createElement('p');p.textContent=(i+1)+'. '+name+' · '+service;districts.append(p);
@@ -77,9 +114,9 @@ export function setupJournal(getEngine,onOpen){
       });
       const p=document.createElement('p');p.textContent='Mira: kebun saat malam, kios saat siang. Toran: Bengkel Utara saat malam, pondok saat siang. Pilih nama di daftar penanda untuk melihat posisi mereka. Jelly untuk crafting diperoleh dari slime, kristal dari prisma, dan gandum dari kebun.';districts.append(p);
     }
-    el('farming').hidden=state.abyss;el('crop').selectedIndex=state.crop;
+    el('farming').hidden=state.abyss||state.hub;el('crop').selectedIndex=state.crop;
     el('prism-panel').hidden=!state.nearPrism;
-    if(state.nearPrism){el('prism-instruction').textContent='Proyeksikan (2,1) ke sebuah sumbu. Refleksi, putar, lalu ubah skala sampai hasil mencapai sasaran ungu.';vectors();}
+    if(state.nearPrism){el('prism-instruction').textContent='Proyeksikan (2,1) ke sebuah sumbu. Refleksi, putar, lalu ubah skala sampai hasil mencapai sasaran ungu di dekat altar.';vectors();}
     map();
   }
   const open=()=>{if(!getEngine())return;if(book.open){book.close();return;}onOpen();refresh();el('book-feedback').textContent='';book.showModal();};

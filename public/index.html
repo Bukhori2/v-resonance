@@ -228,7 +228,8 @@
           <img src="/assets/sprites/ui_save.png" alt="" /> Simpan
         </button>
       </div>
-      <p class="pause-hint">Progres juga tersimpan otomatis di awal hari.</p>
+      <p class="pause-hint">Progres juga tersimpan otomatis di awal hari dan tiap 20 detik.</p>
+      <p><button id="guide-open" class="hud-button" type="button">Panduan mekanik</button></p>
     </section>
 
     <section class="pause-settings">
@@ -266,6 +267,63 @@
         <div><dt>Sentuh</dt><dd>tombol di layar</dd></div>
       </dl>
     </section>
+  </dialog>
+
+  <dialog id="tutorial-dialog" aria-labelledby="tutorial-title">
+    <header class="pause-head">
+      <h2 id="tutorial-title">Panduan Mekanik V-Resonance</h2>
+      <button id="tutorial-close" class="hud-button" type="button">Mulai</button>
+    </header>
+    <div class="tutorial-body">
+      <section>
+        <h3>1 · Gerak &amp; Kamera</h3>
+        <ul>
+          <li><kbd>WASD</kbd>/panah bergerak relatif kamera; <kbd>Shift</kbd> dodge (memakai stamina).</li>
+          <li>Seret kanan mouse / stick kanan untuk memutar kamera, scroll untuk zoom.</li>
+        </ul>
+      </section>
+      <section>
+        <h3>2 · Serangan &amp; Bertahan</h3>
+        <ul>
+          <li><kbd>Spasi</kbd>/<kbd>J</kbd>/klik kiri menyerang 180° ke arah muka karakter (klik mengarah ke kursor).</li>
+          <li><kbd>Q</kbd> minum ramuan. Musuh malam muncul di area portal; area barat sungai dan Abyss lebih gelap sebagai area monster.</li>
+        </ul>
+      </section>
+      <section>
+        <h3>3 · Interaksi &amp; Panel</h3>
+        <ul>
+          <li><kbd>E</kbd> konteks: tanam/panen, bicara NPC, craft, buka jembatan, altar Ruang Resonansi, portal Abyss/altar, atau objek demo.</li>
+          <li><kbd>M</kbd> jurnal (kontrak ekspedisi, peta, perjalanan cepat, prisma). <kbd>I</kbd> inventori &amp; resep crafting.</li>
+          <li><kbd>C</kbd> codex aljabar linear · <kbd>Esc</kbd> menu jeda, simpan, pengaturan, dan remap tombol.</li>
+        </ul>
+      </section>
+      <section>
+        <h3>4 · Alur Awal</h3>
+        <ul>
+          <li>Bicara <b>Mira</b> lalu <b>Toran</b> untuk memulai kontrak ekspedisi; panen gandum di kebun timur (<kbd>E</kbd> di petak).</li>
+          <li>Susuri jalan lurus ke barat ke <b>Jembatan Resonansi</b>: pilih dua papan basis dan isi koordinat target <b>(4,2)</b>.</li>
+          <li>Setelah menyeberang, selaraskan <b>prisma</b> dekat altar Abyss lewat jurnal (<kbd>M</kbd>) sebelum altar mengaktifkan gelombang.</li>
+        </ul>
+      </section>
+      <section>
+        <h3>5 · Mekanik Aljabar Linear</h3>
+        <ul>
+          <li><b>Jembatan Resonansi</b>: basis, kombinasi linear, koordinat &amp; SPL.</li>
+          <li><b>Meja Tuning</b> (<kbd>T</kbd> di rumah): proyeksi ortogonal / Gram-Schmidt bahan nada.</li>
+          <li><b>Gerbang Eigen</b> (<kbd>T</kbd> di jalur ke portal): uji vektor eigen.</li>
+          <li><b>Ruang Gema</b> (<kbd>F</kbd> di portal, jeda 6 detik): invers/Gauss-Jordan rantai penyerap.</li>
+          <li><b>Angin</b> &amp; <b>Prisma</b>: hasil kali dalam (dot product) dan transformasi vektor.</li>
+        </ul>
+      </section>
+      <section>
+        <h3>6 · Ruang Resonansi &amp; Portal Demo</h3>
+        <ul>
+          <li>Altar bercahaya di dekat desa (timur jalan) membuka <b>Ruang Resonansi</b> — area aman berisi enam <b>portal demo</b>.</li>
+          <li>Setiap portal membawa ke ruang demo interaktif: coba langsung Jembatan, Meja Tuning, Gerbang Eigen, Ruang Gema, Angin, dan Prisma.</li>
+          <li>Hasil lengkap tiap demo dapat dibaca di codex (<kbd>C</kbd>). Panduan ini bisa dibuka lagi dari menu jeda.</li>
+        </ul>
+      </section>
+    </div>
   </dialog>
 
   <script type="module">
@@ -361,6 +419,7 @@
     const upassInput = document.getElementById('upass');
     const bridgeDialog = document.getElementById('bridge-dialog');
     const pauseDialog = document.getElementById('pause-menu');
+    const tutorialDialog = document.getElementById('tutorial-dialog');
     const bridgeForm = document.getElementById('bridge-form');
     const basisFirst = document.getElementById('basis-first');
     const basisSecond = document.getElementById('basis-second');
@@ -565,8 +624,7 @@
         case 'attack':
           waitingForInput = false;
           engine.set_input(currentMask());
-          engine.attack();
-          beep(300, 0.05);
+          if (engine.try_attack()) beep(300, 0.05);
           break;
         case 'interact':
           interact();
@@ -627,10 +685,32 @@
     document.getElementById('menu-open').addEventListener('click', openPause);
     document.getElementById('pause-close').addEventListener('click', () => pauseDialog.close());
 
+    function showTutorial() {
+      if (!engine || tutorialDialog.open) return;
+      if (pauseDialog.open) pauseDialog.close();
+      clearMask();
+      engine.set_input(0);
+      tutorialDialog.showModal();
+    }
+    document.getElementById('guide-open').addEventListener('click', showTutorial);
+    document.getElementById('tutorial-close').addEventListener('click', () => tutorialDialog.close());
+    tutorialDialog.addEventListener('close', () => {
+      if (!engine) return;
+      engine.dismiss_tutorial();
+      if (!preview) saveProgress(false);
+    });
+
     addEventListener('keydown', (event) => {
       if (event.target.closest?.('#tour')) return;
       setInputMode('keyboard');
       if (!engine || bridgeDialog.open || pauseDialog.open) return;
+      if (tutorialDialog.open) {
+        if (event.code === 'Escape' || event.code === 'Enter') {
+          event.preventDefault();
+          tutorialDialog.close();
+        }
+        return;
+      }
       if (event.code === 'Escape' && !event.repeat && !journal.book.open) {
         event.preventDefault();
         openPause();
@@ -853,6 +933,21 @@
       } else {
         lines.push('Belum ada tuning. Tekan T di dekat rumah.');
       }
+      if (data.hub) {
+        lines.push('');
+        lines.push('RUANG RESONANSI (demo aljabar linear):');
+        data.hub.stations.forEach((s, i) => {
+          const done = data.hub.seen && data.hub.seen[i];
+          lines.push(`${done ? '✓' : '·'} ${s.topic} — ${s.title}`);
+        });
+        if (data.hub.last) {
+          lines.push('');
+          lines.push(`DEMO TERAKHIR — ${data.hub.last.topic} · ${data.hub.last.title}`);
+          lines.push(data.hub.last.text);
+        } else {
+          lines.push('Masuk portal demo di Ruang Resonansi untuk mencoba mekaniknya.');
+        }
+      }
       return lines.join('\n');
     }
 
@@ -1002,7 +1097,7 @@
       pollGamepad();
       engine.set_input(currentMask());
       if (currentMask()) waitingForInput = false;
-      if (!document.hidden && !waitingForInput && !journal.book.open && !bridgeDialog.open && !pauseDialog.open) engine.update(dt);
+      if (!document.hidden && !waitingForInput && !journal.book.open && !bridgeDialog.open && !pauseDialog.open && !tutorialDialog.open) engine.update(dt);
 
       const width = engine.get_view_width();
       const height = engine.get_view_height();
@@ -1027,6 +1122,7 @@
       lastDay = null;
       if (bridgeDialog.open) bridgeDialog.close();
       if (pauseDialog.open) pauseDialog.close();
+      if(tutorialDialog.open)tutorialDialog.close();
       if(journal.book.open)journal.book.close();
       ui.saveBtn.disabled = true;
       ui.saveMsg.textContent = '';
@@ -1050,6 +1146,7 @@
       lastTime = performance.now();
       hudTimer = 1;
       if (animId === null) animId = requestAnimationFrame(loop);
+      if (!preview && !engine.tutorial_seen()) setTimeout(showTutorial, 150);
     }
 
     loginForm.addEventListener('submit', async (event) => {

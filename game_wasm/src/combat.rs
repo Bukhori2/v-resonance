@@ -74,7 +74,12 @@ impl Enemy {
             }
             Phase::Strike => {
                 if t.kind != Kind::Shooter {
-                    velocity = t.aim.scale(if t.kind == Kind::Guard { 6. } else { 14. });
+                    let speed = if t.kind == Kind::Guard { 6. } else { 14. };
+                    velocity = if distance > 0.9 {
+                        t.aim.scale(speed)
+                    } else {
+                        Vec2::ZERO
+                    };
                     hit = distance < 1.6;
                 }
                 if t.timer <= 0. {

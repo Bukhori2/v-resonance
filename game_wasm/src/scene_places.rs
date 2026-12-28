@@ -170,7 +170,10 @@ pub(super) fn village_details<'a>(
             scale: 0.41,
             phase: z * 0.1,
         });
-        put(x + 3. + (t * 1.5).sin() * 2., z + 5., &v["rabbit"], 0.94);
+        let rabbit_t = t * 0.85 + z * 0.17;
+        let rx = x + 3.0 + rabbit_t.sin() * 3.1 + (t * 0.37 + z).sin() * 1.2;
+        let rz = z + 5.0 + (rabbit_t * 0.82).cos() * 2.7 + (t * 0.29).cos() * 0.9;
+        put(rx, rz, &v["rabbit"], 0.94);
     }
     // Small rest areas around the outer ring.
     for (x, z) in [
@@ -308,7 +311,10 @@ pub(super) fn district<'a>(
         put(x + 8.8 * s, z + 11.2, &v["poppies"], 1.);
     }
     if i == 0 || i == 2 || i == 5 {
-        put(x - 3. + phase.sin(), z + 9.5, a.hen.frame(t * 3.), 0.9);
+        let hen_t = t * 0.7 + phase;
+        let hx = x - 3.0 + hen_t.sin() * 2.8 + (t * 0.43 + phase).cos() * 1.4;
+        let hz = z + 9.5 + (hen_t * 0.8).cos() * 2.3 + (t * 0.31).sin() * 0.8;
+        put(hx, hz, a.hen.frame(t * 3.), 0.9);
     }
 }
 pub(super) fn depth_details<'a>(

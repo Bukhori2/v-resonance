@@ -6,7 +6,8 @@ Prototipe web game V-Resonance: sprite pixel 2D ditumpuk menjadi objek 3D semu
 
 Di atas fondasi itu berjalan sistem RPG lengkap: item & inventori, equipment,
 crafting, quest, NPC, ekonomi, lima lapisan kedalaman dengan boss, Gerbang
-Eigen, dan dua ending cerita.
+Eigen, Ruang Resonansi (hub demo aljabar linear), kontras safe/monster zone,
+dan dua ending cerita.
 
 ## Tech stack
 
@@ -47,26 +48,34 @@ kembali. Port bisa diganti lewat `V_RESONANCE_PORT`.
 | Tombol | Aksi |
 | --- | --- |
 | WASD / panah | Bergerak (relatif kamera: W selalu ke atas layar) |
-| Spasi / J | Menyerang |
-| E | Menanam / memanen / gelombang di portal / bangun jembatan / craft / bicara NPC |
+| Spasi / J / klik kiri | Menyerang 180° ke arah muka karakter (klik mengarahkan ke kursor) |
+| Shift | Dodge (biaya 30 stamina) |
+| E | Menanam / memanen / gelombang di portal / bangun jembatan / craft / bicara NPC / masuk Ruang Resonansi |
 | Q | Minum ramuan |
-| F | Menelusuri gema di portal |
+| F | Menelusuri gema di portal (jeda 6 detik) |
 | T | Meja Tuning di rumah / uji vektor Gerbang Eigen |
 | C | Buka/tutup codex aljabar linear |
 | I | Buka/tutup panel inventori & resep crafting |
-| Drag mouse | Memutar kamera |
+| M | Buka/tutup peta & jurnal (prisma, kontrak, perjalanan cepat) |
+| Esc | Menu jeda (simpan, pengaturan, remap tombol) |
+| Drag kanan mouse | Memutar kamera |
 | Scroll | Zoom |
 
 Mekanik dunia: angin (dari cuaca) mempercepat/memperlambat gerak sesuai arahnya;
 sungai tidak bisa dimasuki dan menghanyutkan item yang jatuh ke arusnya; Jembatan
-Resonansi dibangun dengan memilih dua papan sebagai basis dan memasukkan
-koordinat target dalam basis itu.
+Resonansi di jalur lurus menuju portal dibangun dengan memilih dua papan sebagai
+basis dan memasukkan koordinat target dalam basis itu.
+
+Portal dekat desa berupa **altar Ruang Resonansi** di area khusus `(24, 12)` (timur jalan desa, bukan area pemakaman). Altar membawa pemain ke **Ruang Resonansi** — safe hub berisi enam **portal demo**; tiap portal masuk ke ruang demo interaktif untuk mencoba langsung mekanik Jembatan Resonansi, Meja Tuning, Gerbang Eigen, Ruang Gema, Angin Lembah, dan Prisma. Hasil lengkap demo ditampilkan di codex **C**.
+
+Sisi barat sungai (zona portal Abyss) dan seluruh Abyss dibuat lebih gelap **sekaligus berbeda palet** (biru-ungu dingin + vignette) sebagai **area monster**, kontras dengan desa/kebun/Ruang Resonansi yang terang. Rumah, pohon, bangku, sumur, gerobak, dan altar memiliki hitbox sehingga pemain tidak bisa menembus objek. Panduan mekanik muncul otomatis untuk pemain baru dan dapat dibuka ulang dari menu jeda **Esc** → Panduan mekanik.
 
 Di permukaan ada tiga stasiun crafting (Workbench, Furnace, Altar) dan tiga NPC
 (Mira pedagang, Toran pandai besi, Sela penjaga gerbang) plus Nyx utusan Abbys di
-tepi portal. Portal membuka lima lapisan kedalaman berurutan: tiap gelombang
-memunculkan boss; mengalahkan boss membuka lapisan berikutnya, dan boss
-terakhir menentukan ending.
+tepi portal. Portal membuka lima lapisan kedalaman berurutan: tiap lapisan punya
+prisma yang harus diselaraskan di dekat altar (tombol **M**) sebelum altar
+mengaktifkan gelombang; tiap gelombang memunculkan boss; mengalahkan boss
+membuka lapisan berikutnya, dan boss terakhir menentukan ending.
 
 ## Struktur
 
@@ -92,13 +101,20 @@ terakhir menentukan ending.
 │       ├── systems.rs       # Item, inventori, equipment, crafting, quest, NPC
 │       ├── depth.rs         # Lima lapisan kedalaman, boss, dua ending
 │       ├── gate.rs          # Gerbang Eigen (uji vektor eigen)
+│       ├── hub.rs           # Ruang Resonansi: 6 portal & ruang demo mekanik
+│       ├── interior.rs      # Bangunan/ruang interior + render hub/demo
+│       ├── obstacles.rs     # Hitbox rumah, pohon, perabot, altar
+│       ├── expedition.rs    # Journal, site, prisma, field_info
+│       ├── bridge.rs        # Jembatan Resonansi (basis & koordinat)
+│       ├── wind.rs          # Angin (dot product) dan faktor kecepatan
+│       ├── river.rs         # Sungai, jembatan, arus item
 │       ├── scene.rs         # Menyusun frame: tanah, objek, urutan gambar
 │       ├── render.rs        # Framebuffer, raster sprite, kamera 2.5D (Mat2)
 │       ├── weather.rs       # Cuaca sebagai MarkovChain
 │       ├── dungeon.rs       # Ruang gema sebagai AbsorbingChain
 │       ├── tuning.rs        # Meja Tuning berbasis ruang vektor
 │       ├── assets.rs        # Memuat sprite PNG yang ditanam ke binary
-│       ├── save.rs          # Bentuk data simpanan (JSON, versi 3)
+│       ├── save.rs          # Bentuk data simpanan (JSON, versi 5)
 │       └── math.rs          # Vektor 2D
 ├── server/                  # Backend Axum + SQLite
 │   └── src/main.rs
@@ -116,8 +132,8 @@ terakhir menentukan ending.
 
 `linalg/` adalah library murni Rust tanpa dependency yang dipakai game untuk
 kamera (`Mat2`), cuaca Markov, ruang gema (rantai penyerap), Meja Tuning
-(proyeksi ruang vektor), dan Gerbang Eigen (analisis eigen 2×2). Pemetaan materi
-ke tes ada di [`linalg/TRACEABILITY.md`](linalg/TRACEABILITY.md).
+(proyeksi ruang vektor), Gerbang Eigen (analisis eigen 2×2), dan demo
+Ruang Resonansi. Pemetaan materi ke tes ada di [`linalg/TRACEABILITY.md`](linalg/TRACEABILITY.md).
 
 ```bash
 cd linalg
@@ -126,9 +142,10 @@ cargo clippy --all-targets -- -D warnings
 cargo check --target wasm32-unknown-unknown
 ```
 
-Tombol di game: **F** menelusuri gema di portal, **T** menyetel Meja Tuning di
-dekat rumah atau menguji vektor di Gerbang Eigen, **C** membuka panel codex
-berisi matriks dan distribusi, **I** membuka panel inventori dan resep crafting.
+Tombol di game: **F** menelusuri gema di portal (jeda 6 detik), **T** menyetel
+Meja Tuning di dekat rumah atau menguji vektor di Gerbang Eigen, **C** membuka
+panel codex berisi matriks/distribusi (termasuk hasil demo Ruang Resonansi), **I**
+membuka panel inventori dan resep crafting, **M** membuka jurnal/prisma.
 
 ## Sistem RPG
 
@@ -142,7 +159,7 @@ berisi matriks dan distribusi, **I** membuka panel inventori dan resep crafting.
 | Ekonomi | Koin dari quest, penjualan panen ke Mira, dan pembelian benih/gear |
 | Kedalaman | 5 lapisan (Root Hollow s/d Shadow Below) dengan musuh dan boss yang makin kuat |
 | Ending | Dua akhir: *Segel Kembali* atau *Sambung Kembali* (ditentukan relasi Nyx vs Sela) |
-| Save | JSON versi 3: inventori, equipment, koin, quest, relasi, kedalaman, gerbang, ending |
+| Save | JSON versi 5: inventori, equipment, koin, quest, relasi, kedalaman, gerbang, ending, journal (termasuk `hub_seen`) |
 
 Diverifikasi dengan **rustc 1.100.1**. Kode render memakai `slice::as_chunks`
 sehingga butuh Rust yang cukup baru - jangan turunkan versi toolchain.
@@ -198,7 +215,7 @@ engine di tabel `player_saves`.
 
 - Sprite dibuat dengan palet terbatas (`assets/sprites/palette.json`) dan bisa
   dirapikan di Aseprite.
-- 103 unit test engine lulus (`cargo test` di `game_wasm/`), ditambah test
-  library `linalg/`.
+- 119 unit test engine lulus (`cargo test` di `game_wasm/`), ditambah 33 test
+  library `linalg/` dan 3 test `server/` (total 155).
 - Save versi lama tetap bisa dimuat: field baru memakai nilai default.
 - Ini prototipe inti; konten penuh mengikuti dokumen di `docs/`.

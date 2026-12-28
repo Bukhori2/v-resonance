@@ -56,7 +56,7 @@ pub fn render(world: &World, assets: &Assets, canvas: &mut Canvas) {
     let light = world.light();
 
     if world.in_abyss {
-        draw_abyss(canvas, &cam, &assets.abyss_floor[world.depth]);
+        draw_abyss(canvas, &cam, &assets.abyss_floor[world.depth], light);
         landscape::abyss_floor(canvas, &cam, world);
     } else {
         // Permukaan tanah.
@@ -98,6 +98,11 @@ pub fn render(world: &World, assets: &Assets, canvas: &mut Canvas) {
             DUNGEON,
             light,
         );
+        // Altar Ruang Resonansi: panggung batu dengan cincin cahaya (bukan portal Abyss).
+        let hub_altar = Vec2::new(crate::hub::HUB_PORTAL.0, crate::hub::HUB_PORTAL.1);
+        canvas.draw_world_ellipse(&cam, hub_altar, Vec2::new(3.4, 2.5), [62, 56, 88, 255], light);
+        canvas.draw_world_ellipse(&cam, hub_altar, Vec2::new(2.7, 1.9), [104, 94, 136, 255], light);
+        canvas.draw_world_ring(&cam, hub_altar, 2.75, 2.95, [156, 220, 255, 255], 1.0);
         for plot in &world.plots {
             canvas.draw_world_rect(
                 &cam,
@@ -252,18 +257,45 @@ pub fn render(world: &World, assets: &Assets, canvas: &mut Canvas) {
             }
         }
     }
-    // Jejak kristal mengikuti arah bidik di bidang tanah.
+    // Jejak kristal 180° mengikuti arah muka karakter.
     if world.attack_flash > 0. {
-        let aim = world.journal.facing;
-        for i in -32..=32 {
-            let t = i as f32 / 32.;
-            let (s, c) = (t * 1.25).sin_cos();
-            let dir = Vec2::new(aim.x * c - aim.y * s, aim.x * s + aim.y * c);
-            let p = world.player.pos.add(dir.scale(3.2 - t * t));
-            let (x, y) = cam.project(p.x, p.y);
-            let alpha = (230. * world.attack_flash * (1. - t.abs())) as u8;
-            canvas.blend(x as i32, y as i32, [133, 255, 255, alpha]);
-            canvas.blend(x as i32, y as i32 + 1, [24, 208, 240, alpha]);
+        let aim = world.journal.facing.normalize_or_zero();
+        if aim.norm() > 1e-6 {
+            let base_angle = aim.y.atan2(aim.x);
+            for ring in [0.55f32, 0.78, 1.0] {
+                let radius = crate::world::ATTACK_RANGE * ring;
+                let samples = 64;
+                for i in 0..=samples {
+                    let t = i as f32 / samples as f32;
+                    let angle = base_angle - std::f32::consts::FRAC_PI_2
+                        + t * std::f32::consts::PI;
+                    let p = world
+                        .player
+                        .pos
+                        .add(Vec2::new(angle.cos(), angle.sin()).scale(radius));
+                    let (x, y) = cam.project(p.x, p.y);
+                    let edge = (1.0 - (t * 2.0 - 1.0).abs() * 0.65)
+                        * (1.0 - (ring - 0.55) * 0.8);
+                    let alpha = (215. * world.attack_flash * edge) as u8;
+                    canvas.blend(x as i32, y as i32, [133, 255, 255, alpha]);
+                    canvas.blend(x as i32, y as i32 + 1, [24, 208, 240, alpha]);
+                }
+            }
+            // Dua garis tepi setengah lingkaran agar batas 180° terbaca jelas.
+            let edge = aim.normalize_or_zero();
+            let along = Vec2::new(-edge.y, edge.x);
+            for side in [-1.0f32, 1.0] {
+                for k in 1..=12 {
+                    let p = world
+                        .player
+                        .pos
+                        .add(along.scale(side * crate::world::ATTACK_RANGE * k as f32 / 12.0));
+                    let (x, y) = cam.project(p.x, p.y);
+                    let alpha = (170. * world.attack_flash
+                        * (1.0 - k as f32 / 13.0)) as u8;
+                    canvas.blend(x as i32, y as i32, [133, 255, 255, alpha]);
+                }
+            }
         }
     }
 
@@ -381,6 +413,41 @@ pub fn render(world: &World, assets: &Assets, canvas: &mut Canvas) {
             0.0,
             0.0,
         );
+
+        // Altar reruntuhan Ruang Resonansi (kristal + tiang batu).
+        let hub_pulse = 1.0 + (world.elapsed * 1.6).sin() * 0.05;
+        push(
+            &mut stacks,
+            &cam,
+            Vec2::new(crate::hub::HUB_PORTAL.0, crate::hub::HUB_PORTAL.1),
+            SpriteStack {
+                sprite: &assets.crystal,
+                layers: 5,
+                spacing: 0.8,
+                scale: 1.55 * hub_pulse,
+                base_shade: 0.85,
+            },
+            0.0,
+            0.0,
+            hub_pulse * 0.5,
+        );
+        for side in [-2.0f32, 2.0] {
+            push(
+                &mut stacks,
+                &cam,
+                Vec2::new(crate::hub::HUB_PORTAL.0 + side, crate::hub::HUB_PORTAL.1),
+                SpriteStack {
+                    sprite: &assets.village["gatepost"],
+                    layers: 2,
+                    spacing: 0.5,
+                    scale: 1.1,
+                    base_shade: 0.8,
+                },
+                0.0,
+                0.0,
+                0.0,
+            );
+        }
 
         for (index, plot) in world.plots.iter().enumerate() {
             if !plot.planted {
@@ -501,6 +568,7 @@ pub fn render(world: &World, assets: &Assets, canvas: &mut Canvas) {
     }
 
     let player_sprite = assets.lumi.frame(world);
+    let player_scale = crate::lumi::CHARACTER_SCALE;
     push(
         &mut stacks,
         &cam,
@@ -509,12 +577,12 @@ pub fn render(world: &World, assets: &Assets, canvas: &mut Canvas) {
             sprite: player_sprite,
             layers: 1,
             spacing: 0.,
-            scale: 1.,
+            scale: player_scale,
             base_shade: 0.6,
         },
         0.0,
         0.0,
-        (crate::lumi::FEET_OFFSET - player_sprite.h as f32 * 0.5) * cam.zoom,
+        (crate::lumi::FEET_OFFSET - player_sprite.h as f32 * 0.5) * player_scale * cam.zoom,
     );
 
     // Painter's algorithm antarobjek: y pangkal (lapisan bawah) terkecil dulu.
@@ -541,12 +609,13 @@ pub fn render(world: &World, assets: &Assets, canvas: &mut Canvas) {
             && (o.base_x - center_x).abs()
                 < o.stack.sprite.w as f32 * o.stack.scale * cam.zoom * 0.42
     }) {
+        let ps = crate::lumi::CHARACTER_SCALE * cam.zoom;
         canvas.draw_sprite(
             player_sprite,
             center_x,
-            center_y - crate::lumi::FEET_OFFSET * cam.zoom,
+            center_y - crate::lumi::FEET_OFFSET * ps,
             0.,
-            cam.zoom,
+            ps,
             Style::new(light),
         );
     }
@@ -583,12 +652,30 @@ pub fn render(world: &World, assets: &Assets, canvas: &mut Canvas) {
         draw_wind(canvas, world, &cam, light);
         crate::atmosphere::draw(canvas, world, &cam);
     }
+    // Kontras area monster (barat sungai + Abyss) sebelum highlight HUD.
+    crate::atmosphere::monster_mood(canvas, world, &cam);
+    if !world.in_abyss {
+        let (px, py) = cam.project(PORTAL_X, PORTAL_Z);
+        crate::atmosphere::glow(
+            canvas,
+            px,
+            py,
+            46.0,
+            [70, 150, 255],
+            0.38 + 0.28 * world.monster_factor(),
+        );
+        let hub = crate::hub::HUB_PORTAL;
+        let (hx, hy) = cam.project(hub.0, hub.1);
+        crate::atmosphere::glow(canvas, hx, hy, 30.0, [255, 210, 120], 0.34);
+    }
     highlights(canvas, world, &cam, assets, &stacks);
 }
 
 // Roads and district centers are expressed in the same world space as the river.
 pub(crate) const VILLAGE_ROADS: &[(f32, f32, f32, f32)] = &[
     (0.0, -8.0, 256.0, 3.3),
+    (-42.0, 24.0, 54.0, 2.8),
+    (18.0, 12.0, 7.0, 1.6),
     (12.0, 0.0, 3.2, 248.0),
     (-196.0, 0.0, 3.2, 236.0),
     (123., -164., 109., 3.),
@@ -668,7 +755,7 @@ fn draw_settlements<'a>(
             let side = if i.rem_euclid(2) == 0 { 1. } else { -1. };
             let px = x + if horizontal { offset } else { side * (w + 1.) };
             let pz = z + if horizontal { side * (h + 1.) } else { offset };
-            if (px + 36.).abs() < 10. && (pz + 8.).abs() < 9.
+            if (px + 36.).abs() < 10. && (pz - BRIDGE_Z).abs() < 9.
                 || landscape::reserved(px, pz)
                 || (cam.focus.x - px).abs() > 43.
                 || (cam.focus.y - pz).abs() > 43.
@@ -747,8 +834,8 @@ fn draw_settlements<'a>(
         );
     }
     place(
-        -2.4 + 0.8 * (time * 0.4).sin(),
-        3.5,
+        -2.0 + (time * 0.45).sin() * 2.5 + (time * 0.21).cos() * 1.0,
+        4.0 + (time * 0.38).cos() * 2.1 + (time * 0.27).sin() * 0.7,
         assets.hen.frame(time * 3.),
         0.85,
     );
@@ -758,6 +845,8 @@ fn draw_settlements<'a>(
         assets.forge.frame(time * 5.),
         1.15,
     );
+    // Meja Tuning terlihat jelas di samping rumah (T di dekat rumah).
+    place(42.3, -33.5, &assets.village["resonator"], 1.2);
     let bank_cell = (cam.focus.y / 7.).floor() as i32;
     for k in bank_cell - 6..=bank_cell + 6 {
         let z = k as f32 * 7.;
@@ -933,6 +1022,9 @@ fn draw_frontier<'a>(
                     .any(|p| (x - p.x).abs() < 4. && (z - p.z).abs() < 4.)
                 || Vec2::new(x, z).distance_to(Vec2::new(PORTAL_X, PORTAL_Z)) < 12.
                 || Vec2::new(x, z).distance_to(Vec2::new(HOUSE_X, HOUSE_Z)) < 9.
+                || Vec2::new(x, z)
+                    .distance_to(Vec2::new(crate::hub::HUB_PORTAL.0, crate::hub::HUB_PORTAL.1))
+                    < 10.
             {
                 continue;
             }
@@ -982,7 +1074,12 @@ fn draw_frontier<'a>(
                 }
                 if seed % 13 == 0 {
                     let t = world.elapsed * 1.45 + (seed % 512) as f32;
-                    let offset = Vec2::new(x + 2.1 * t.sin(), z + 2.45 + 0.5 * t.cos());
+                    let offset = Vec2::new(
+                        x + 2.9 * (t * 0.8).sin() + 1.3 * (t * 0.31 + (seed % 7) as f32).sin(),
+                        z + 2.45
+                            + 2.3 * (t * 0.67).cos()
+                            + 0.8 * (t * 0.23 + (seed % 5) as f32).cos(),
+                    );
                     push(
                         stacks,
                         cam,
@@ -1055,7 +1152,7 @@ fn draw_frontier<'a>(
     }
 }
 
-fn draw_abyss(canvas: &mut Canvas, cam: &Camera, floor: &crate::render::Sprite) {
+fn draw_abyss(canvas: &mut Canvas, cam: &Camera, floor: &crate::render::Sprite, light: f32) {
     use crate::world::{ABYSS_ALTAR_Z, ABYSS_EXIT_Z, ABYSS_LIMIT};
     let projection = cam.projection();
     let (view_w, view_h) = (canvas.w as f32, canvas.h as f32);
@@ -1093,7 +1190,7 @@ fn draw_abyss(canvas: &mut Canvas, cam: &Camera, floor: &crate::render::Sprite) 
                 let v = ((wz * 8.).floor() as i32).rem_euclid(floor.h as i32);
                 floor.pixel(u as u32, v as u32)
             };
-            canvas.set(x as i32, y as i32, color);
+            canvas.set(x as i32, y as i32, lit_color(color, 1.0, light));
         }
     }
     for (z, color) in [

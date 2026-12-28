@@ -11,6 +11,7 @@ use crate::bridge::{Bridge, BridgeError};
 use crate::depth::{decide_ending, layer, Ending, FINAL_DEPTH};
 use crate::dungeon::{DungeonMap, STATE_HOME, STATE_NAMES, STATE_STAIRS, STATE_TRAP};
 use crate::gate::EigenGate;
+use crate::hub;
 use crate::math::Vec2;
 use crate::river::{River, BRIDGE_Z, WASH_OUT_SECS};
 use crate::save::{PlotSave, SaveState, SAVE_VERSION};
@@ -76,9 +77,12 @@ pub const WORKBENCH_POS: (f32, f32) = (HOUSE_X + 2.5, HOUSE_Z + 2.0);
 pub const FURNACE_POS: (f32, f32) = (HOUSE_X - 2.5, HOUSE_Z + 2.0);
 pub const ALTAR_POS: (f32, f32) = (PORTAL_X + 4.0, PORTAL_Z - 2.0);
 
-/// Posisi Gerbang Eigen (di uji dengan tombol T).
-pub const GATE_POS: (f32, f32) = (PORTAL_X - 5.0, PORTAL_Z + 3.0);
+/// Posisi Gerbang Eigen (di uji dengan tombol T), di jalur jembatan → portal.
+pub const GATE_POS: (f32, f32) = (-66.0, 24.0);
 pub const GATE_RANGE: f32 = 3.0;
+
+/// Jeda antar penelusuran gema di portal (detik).
+pub const EXPLORE_COOLDOWN: f32 = 6.0;
 
 pub const BTN_UP: u8 = 1 << 0;
 pub const BTN_DOWN: u8 = 1 << 1;
@@ -179,6 +183,9 @@ pub struct World {
     pub spawn_timer: f32,
     pub attack_flash: f32,
     pub elapsed: f32,
+    pub explore_cd: f32,
+    pub hub_last: Option<(usize, String)>,
+    pub demo: hub::DemoState,
     rng: Cell<u32>,
 }
 
@@ -256,6 +263,9 @@ impl World {
             spawn_timer: 4.0,
             attack_flash: 0.0,
             elapsed: 0.0,
+            explore_cd: 0.0,
+            hub_last: None,
+            demo: hub::DemoState::default(),
             rng: Cell::new(0x1234_5678),
         }
     }
@@ -316,11 +326,32 @@ impl World {
 
     pub fn light(&self) -> f32 {
         if self.in_abyss {
-            return 1.;
+            // Abyss selalu gelap seperti area monster; makin dalam makin suram.
+            return (0.50 - self.depth as f32 * 0.025).clamp(0.32, 1.0);
         }
         let sun = ((self.state.time_of_day - 0.25) * std::f64::consts::TAU).sin() as f32;
         let t = ((sun + 0.32) / 0.82).clamp(0., 1.);
-        0.42 + 0.58 * t * t * (3. - 2. * t)
+        let day = 0.42 + 0.58 * t * t * (3. - 2. * t);
+        // Barat sungai (zona portal Abyss) adalah area monster yang lebih gelap
+        // daripada desa/kebun/hub yang aman.
+        day * (1.0 - 0.45 * self.monster_factor())
+    }
+
+    /// 0 = safe zone terang (desa/hub), 1 = monster zone gelap (barat sungai/Abyss).
+    pub fn monster_factor(&self) -> f32 {
+        self.monster_factor_at(self.player.pos.x)
+    }
+
+    /// Faktor monster zone untuk sembarang koordinat dunia x (dipakai color grading).
+    pub fn monster_factor_at(&self, x: f32) -> f32 {
+        if self.in_abyss {
+            return 1.0;
+        }
+        if self.journal.visit.is_some() {
+            return 0.0;
+        }
+        let edge = self.river.center_x + self.river.half_width;
+        ((edge - x) / 8.0).clamp(0.0, 1.0)
     }
 
     pub fn time_label(&self) -> &'static str {
@@ -396,6 +427,8 @@ impl World {
         self.advance_attack(dt);
         self.player.invuln = (self.player.invuln - dt).max(0.0);
         self.attack_flash = (self.attack_flash - dt * 5.0).max(0.0);
+        self.explore_cd = (self.explore_cd - dt).max(0.0);
+        self.demo.echo_cd = (self.demo.echo_cd - dt).max(0.0);
         if self.toast_timer > 0.0 {
             self.toast_timer -= dt;
         }
@@ -443,7 +476,7 @@ impl World {
         if outer {
             match self.depth {
                 0 => velocity = velocity.scale(0.7),
-                1 => velocity.x += 2.,
+                1 => velocity.x -= self.player.pos.x.signum() * 1.3,
                 3 => {
                     self.drift = self
                         .drift
@@ -469,19 +502,26 @@ impl World {
         }
         self.player.moving = step.norm() > 0.;
         if self.player.moving {
-            let mut next = self.player.pos.add(step);
-            // Coba tiap sumbu terpisah agar pemain meluncur di tepian sungai.
-            if !self.in_abyss
-                && self
-                    .river
-                    .blocks(next.x, self.player.pos.y, self.bridge.open)
-            {
-                next.x = self.player.pos.x;
+            // Sub-step gerak agar dash cepat tidak menembus hitbox kecil.
+            let chunks = ((step.norm() / 0.32).ceil() as usize).max(1);
+            let piece = step.scale(1.0 / chunks as f32);
+            for _ in 0..chunks {
+                let cur = self.player.pos;
+                let mut next = cur.add(piece);
+                let blocked_x = (!self.in_abyss
+                    && self.river.blocks(next.x, cur.y, self.bridge.open))
+                    || crate::obstacles::solid_at(self, next.x, cur.y);
+                if blocked_x {
+                    next.x = cur.x;
+                }
+                let blocked_y = (!self.in_abyss
+                    && self.river.blocks(next.x, next.y, self.bridge.open))
+                    || crate::obstacles::solid_at(self, next.x, next.y);
+                if blocked_y {
+                    next.y = cur.y;
+                }
+                self.player.pos = next.clamped(-limit, limit);
             }
-            if !self.in_abyss && self.river.blocks(next.x, next.y, self.bridge.open) {
-                next.y = self.player.pos.y;
-            }
-            self.player.pos = next.clamped(-limit, limit);
             self.player.anim_timer += dt;
         }
 
@@ -499,7 +539,11 @@ impl World {
             let to_player = player_pos.sub(Vec2::new(enemy.x, enemy.z));
             let distance = to_player.norm();
             let velocity = if distance < CHASE_RANGE {
-                to_player.normalize_or_zero().scale(CHASE_SPEED)
+                if distance > ENEMY_ATTACK_RANGE * 0.75 {
+                    to_player.normalize_or_zero().scale(CHASE_SPEED)
+                } else {
+                    Vec2::ZERO
+                }
             } else {
                 enemy.wander_timer -= dt;
                 if enemy.wander_timer <= 0.0 {
@@ -605,6 +649,10 @@ impl World {
         if self.use_room() {
             return;
         }
+        if self.near_hub_portal() {
+            self.enter_hub();
+            return;
+        }
         if self.in_abyss {
             if self.player.pos.distance_to(crate::expedition::ARCH) < 2. {
                 if self.journal.prism[self.depth] {
@@ -622,7 +670,11 @@ impl World {
                 < INTERACT_PORTAL_RANGE
                 && !self.has_boss()
             {
-                self.start_wave();
+                if !self.journal.prism[self.depth] {
+                    self.toast("Altar terkunci. Selaraskan prisma di dekat altar (M).");
+                } else {
+                    self.start_wave();
+                }
             }
             return;
         }
@@ -899,7 +951,21 @@ impl World {
     }
 
     pub fn attack(&mut self) {
-        self.begin_attack(self.input_direction());
+        let dir = self.input_direction();
+        if dir.norm() > 0.0 {
+            self.journal.facing = dir;
+        }
+        self.begin_attack(self.journal.facing);
+    }
+
+    /// Versi WASM: mengembalikan `true` bila serangan benar-benar dimulai
+    /// (dipakai frontend untuk menyinkronkan suara dengan cooldown serangan).
+    pub fn try_attack(&mut self) -> bool {
+        let dir = self.input_direction();
+        if dir.norm() > 0.0 {
+            self.journal.facing = dir;
+        }
+        self.begin_attack(self.journal.facing)
     }
 
     pub fn begin_attack(&mut self, aim: Vec2) -> bool {
@@ -929,7 +995,9 @@ impl World {
             if offset.norm() > ATTACK_RANGE {
                 continue;
             }
-            if offset.norm() > 0.2 && self.journal.facing.dot(offset.normalize_or_zero()) < 0.1 {
+            // Serangan 180°: hanya musuh di setengah bidang depan arah muka
+            // karakter (dot < 0 berarti di belakang).
+            if offset.norm() > 1e-4 && self.journal.facing.dot(offset.normalize_or_zero()) < 0.0 {
                 continue;
             }
             if !self.in_abyss
@@ -1014,6 +1082,10 @@ impl World {
             self.toast("Tidak ada gema di sini. Dekati portal.");
             return;
         }
+        if self.explore_cd > 0.0 {
+            self.toast(&format!("Gema belum stabil ({:.1} detik).", self.explore_cd));
+            return;
+        }
         let outcome = self.dungeon.simulate(&mut || self.rng_next());
 
         let place = STATE_NAMES[outcome.end];
@@ -1034,6 +1106,7 @@ impl World {
             }
         }
         self.record_quest(QuestEvent::Explore, "echo", 1);
+        self.explore_cd = EXPLORE_COOLDOWN;
     }
 
     /// Setel Meja Tuning di dekat rumah (tombol T): target acak dibulatkan
@@ -1264,6 +1337,25 @@ impl World {
             && self.player.pos.distance_to(Vec2::new(-12., 13.)) < 2.8
     }
 
+    pub fn near_hub_portal(&self) -> bool {
+        !self.in_abyss
+            && self.journal.visit.is_none()
+            && Vec2::new(hub::HUB_PORTAL.0, hub::HUB_PORTAL.1).distance_to(self.player.pos)
+                < INTERACT_PORTAL_RANGE
+    }
+
+    fn enter_hub(&mut self) {
+        self.journal.visit = Some(crate::interior::Visit {
+            id: hub::HUB_ID,
+            feet: hub::HUB_START,
+        });
+        self.player.pos = Vec2::new(hub::HUB_PORTAL.0, hub::HUB_PORTAL.1 + 2.0);
+        self.player.attack_cd = 0.;
+        self.dash_left = 0.;
+        self.player.moving = false;
+        self.toast("Memasuki Ruang Resonansi.");
+    }
+
     pub fn prompt(&self) -> String {
         if self.trail_note().is_some() {
             return "E · Baca petunjuk lokasi".into();
@@ -1279,7 +1371,7 @@ impl World {
                 return if self.journal.prism[self.depth] {
                     "E · Lewati gerbang ke altar"
                 } else {
-                    "Gerbang terkunci · Selaraskan prisma timur"
+                    "Gerbang terkunci · Selaraskan prisma di dekat altar"
                 }
                 .into();
             }
@@ -1290,6 +1382,9 @@ impl World {
                 && !self.state.wave_active
                 && !self.has_boss()
             {
+                if !self.journal.prism[self.depth] {
+                    return "Altar terkunci · Selaraskan prisma di dekat altar (M)".into();
+                }
                 return "E · Tantangan: +3 kristal, lalu boss. Kalah: pulang ke pondok.".into();
             }
             if self.near_prism() {
@@ -1317,8 +1412,18 @@ impl World {
                 "Tanaman sedang tumbuh...".to_string()
             };
         }
+        if self.near_hub_portal() {
+            return "E · Masuk Ruang Resonansi (demo aljabar linear)".into();
+        }
         if Vec2::new(PORTAL_X, PORTAL_Z).distance_to(self.player.pos) < INTERACT_PORTAL_RANGE {
-            return "E · Masuk ke Abyss".into();
+            return if self.explore_cd <= 0.0 {
+                "E · Masuk ke Abyss · F · Telusuri gema".into()
+            } else {
+                format!(
+                    "E · Masuk ke Abyss · F · gema siap {:.0} dtk",
+                    self.explore_cd
+                )
+            };
         }
         if self.near_bridge() && !self.bridge.open {
             return "E · Bangun jembatan resonansi".to_string();
@@ -1331,6 +1436,12 @@ impl World {
         }
         if let Some(station) = self.nearest_station() {
             return format!("E · Craft di {}", station.label());
+        }
+        if !self.in_abyss
+            && self.journal.visit.is_none()
+            && Vec2::new(HOUSE_X, HOUSE_Z).distance_to(self.player.pos) < TUNE_RANGE
+        {
+            return "T · Meja Tuning (proyeksi ortogonal)".into();
         }
         String::new()
     }
@@ -1496,6 +1607,10 @@ impl World {
         self.drift = Vec2::ZERO;
         self.bolts.clear();
         self.journal = save.expedition.clone();
+        self.journal.facing = self.journal.facing.normalize_or_zero();
+        if self.journal.facing.norm() < 1e-6 {
+            self.journal.facing = Vec2::new(1.0, 0.0);
+        }
         // Keep players already inside the old clinic at the relocated door.
         if self.journal.clinic
             && self.journal.visit.is_some_and(|v| v.id == 3)
@@ -1505,6 +1620,30 @@ impl World {
         }
         if self.journal.visit.is_some_and(|v| !v.valid(self)) {
             self.journal.visit = None;
+        }
+        // Simpanan lama bisa berada di dalam objek yang kini punya hitbox:
+        // cari posisi bebas terdekat agar pemain tidak terjebak.
+        if self.journal.visit.is_none()
+            && !self.in_abyss
+            && crate::obstacles::solid_at(self, self.player.pos.x, self.player.pos.y)
+        {
+            'free: for ring in 1..=20 {
+                let radius = ring as f32 * 0.75;
+                for k in 0..16 {
+                    let angle = k as f32 * std::f32::consts::TAU / 16.0;
+                    let candidate = Vec2::new(
+                        self.player.pos.x + angle.cos() * radius,
+                        self.player.pos.y + angle.sin() * radius,
+                    )
+                    .clamped(-WORLD_LIMIT, WORLD_LIMIT);
+                    if !crate::obstacles::solid_at(self, candidate.x, candidate.y)
+                        && !self.river.blocks(candidate.x, candidate.y, self.bridge.open)
+                    {
+                        self.player.pos = candidate;
+                        break 'free;
+                    }
+                }
+            }
         }
         self.journal.contract = self.journal.contract.min(4);
         self.journal.crop = self.journal.crop.min(2);
@@ -1528,6 +1667,11 @@ impl World {
         let value = xorshift(&mut state);
         self.rng.set(state);
         value
+    }
+
+    /// Sumber acak untuk demo ruang (memakai PRNG dunia yang sama).
+    pub fn hub_random(&self) -> f32 {
+        self.rng_next()
     }
 }
 
@@ -1666,6 +1810,46 @@ mod tests {
         world.tune(); // kandidat pertama (1,1) adalah eigenvector
         assert!(world.gate.open);
         assert_eq!(world.state.crystal, before + 2);
+    }
+
+    #[test]
+    fn benda_padat_menghalangi_pemain() {
+        let mut w = World::new();
+        // Berjalan ke arah pintu rumah (40,-32) harus berhenti sebelum menembus bangunan.
+        w.player.pos = Vec2::new(40.0, -29.0);
+        w.set_input(BTN_UP);
+        for _ in 0..120 {
+            w.update(0.05);
+        }
+        assert!(
+            w.player.pos.y > -31.6,
+            "pemain tidak boleh menembus rumah: {}",
+            w.player.pos.y
+        );
+    }
+
+    #[test]
+    fn arus_abyss_level1_menarik_ke_jalur_tengah() {
+        let mut w = World::new();
+        w.in_abyss = true;
+        w.depth = 1;
+        w.player.pos = Vec2::new(10.0, 0.0);
+        w.update(0.5);
+        assert!(w.player.pos.x < 10.0, "arus menarik dari sisi timur ke tengah");
+        w.player.pos = Vec2::new(-10.0, 0.0);
+        w.update(0.5);
+        assert!(w.player.pos.x > -10.0, "arus menarik dari sisi barat ke tengah");
+    }
+
+    #[test]
+    fn try_attack_selaras_dengan_cooldown() {
+        let mut w = World::new();
+        assert!(w.try_attack());
+        assert!(!w.try_attack(), "cooldown menolak serangan kedua");
+        for _ in 0..14 {
+            w.update(0.05);
+        }
+        assert!(w.try_attack(), "setelah cooldown serangan bisa dimulai lagi");
     }
 
     #[test]
@@ -2097,6 +2281,147 @@ mod tests {
         world.record_quest(QuestEvent::Harvest, "wheat", 5);
         assert_eq!(world.coins, coins_before + 30);
         assert!(world.quests.progress_of("q_harvest").1);
+    }
+
+    #[test]
+    fn serangan_180_derajat_hanya_ke_depan() {
+        let mut w = World::new();
+        w.spawn_slime(1.0, 0.0, false); // depan
+        w.spawn_slime(-1.0, 0.0, false); // belakang
+        w.spawn_slime(0.0, 1.0, false); // samping (batas 180°)
+        w.player.pos = Vec2::ZERO;
+        assert!(w.begin_attack(Vec2::new(1.0, 0.0)));
+        w.advance_attack(IMPACT_AT);
+        assert_eq!(w.enemies[0].hp, 1, "depan kena");
+        assert_eq!(w.enemies[1].hp, 3, "belakang tidak kena");
+        assert_eq!(w.enemies[2].hp, 1, "tepat 90° masih setengah bidang");
+    }
+
+    #[test]
+    fn musuh_permukaan_berhenti_sebelum_menumpuk_di_pemain() {
+        let mut w = World::new();
+        w.spawn_slime(6.0, 0.0, false);
+        for _ in 0..160 {
+            w.update(0.05);
+        }
+        let enemy = &w.enemies[0];
+        let distance = Vec2::new(enemy.x, enemy.z).distance_to(w.player.pos);
+        assert!(distance > 0.8, "musuh berhenti di luar badan pemain: {distance}");
+    }
+
+    #[test]
+    fn ruang_resonansi_bisa_dimasuki_didemokan_dan_disimpan() {
+        let mut w = World::new();
+        w.player.pos = Vec2::new(hub::HUB_PORTAL.0, hub::HUB_PORTAL.1);
+        assert!(w.prompt().contains("Ruang Resonansi"));
+        w.interact();
+        assert_eq!(w.journal.visit.unwrap().id, hub::HUB_ID);
+        // Berdiri di depan portal demo pertama lalu masuk ke ruang demo.
+        let station = &hub::STATIONS[0];
+        w.journal.visit = Some(crate::interior::Visit {
+            id: hub::HUB_ID,
+            feet: Vec2::new(station.x, 106.0),
+        });
+        assert!(w.prompt().contains("Portal demo T03"));
+        w.interact();
+        assert_eq!(w.journal.visit.unwrap().id, hub::DEMO_IDS[0]);
+        assert!(w.journal.hub_seen[0]);
+        assert!(w.toast_visible().contains("Portal demo T03"));
+        // Coba mekanik Jembatan di ruang demo: ganti papan basis.
+        w.journal.visit = Some(crate::interior::Visit {
+            id: hub::DEMO_IDS[0],
+            feet: hub::DEMO_PAD_A,
+        });
+        let before_basis = w.demo.bridge_basis[0];
+        w.interact();
+        assert_ne!(w.demo.bridge_basis[0], before_basis);
+        assert!(w.hub_last.is_some());
+
+        let save = w.save();
+        let mut loaded = World::new();
+        loaded.load(&save);
+        assert_eq!(loaded.journal.visit.unwrap().id, hub::DEMO_IDS[0]);
+        assert!(loaded.journal.hub_seen[0]);
+
+        // Keluar dari ruang demo kembali ke Ruang Resonansi.
+        loaded.journal.visit = Some(crate::interior::Visit {
+            id: hub::DEMO_IDS[0],
+            feet: Vec2::new(160.0, 150.0),
+        });
+        assert!(loaded.prompt().contains("Kembali"));
+        loaded.interact();
+        assert_eq!(loaded.journal.visit.unwrap().id, hub::HUB_ID);
+        // Keluar dari Ruang Resonansi ke desa.
+        loaded.journal.visit = Some(crate::interior::Visit {
+            id: hub::HUB_ID,
+            feet: Vec2::new(160.0, 150.0),
+        });
+        assert!(loaded.prompt().contains("Keluar"));
+        loaded.interact();
+        assert!(loaded.journal.visit.is_none());
+        assert!(loaded
+            .player
+            .pos
+            .distance_to(Vec2::new(hub::HUB_PORTAL.0, hub::HUB_PORTAL.1))
+            < 4.0);
+    }
+
+    #[test]
+    fn kontras_cahaya_safe_dan_monster_zone() {
+        let mut w = World::new();
+        w.state.time_of_day = 0.5; // siang
+        let safe = w.light();
+        w.bridge.open = true;
+        w.player.pos = Vec2::new(PORTAL_X, PORTAL_Z);
+        let monster_surface = w.light();
+        assert!(monster_surface < safe, "zona portal barat harus lebih gelap");
+        w.in_abyss = true;
+        let abyss = w.light();
+        assert!(abyss < 0.6, "Abyss harus gelap");
+        w.journal.visit = Some(crate::interior::Visit {
+            id: hub::HUB_ID,
+            feet: hub::HUB_START,
+        });
+        w.in_abyss = false;
+        assert!((w.monster_factor() - 0.0).abs() < 1e-6, "hub adalah safe zone");
+        // Palet monster berlaku per koordinat: aman di tepi timur, penuh di barat.
+        w.journal.visit = None;
+        let edge = w.river.center_x + w.river.half_width;
+        assert_eq!(w.monster_factor_at(edge + 5.0), 0.0);
+        assert_eq!(w.monster_factor_at(edge - 12.0), 1.0);
+    }
+
+    #[test]
+    fn altar_terkunci_sampai_prisma_lapisan_selaras() {
+        let mut w = World::new();
+        w.in_abyss = true;
+        w.player.pos = Vec2::new(0.0, ABYSS_ALTAR_Z);
+        assert!(w.prompt().contains("terkunci"));
+        w.interact();
+        assert!(!w.state.wave_active);
+        w.journal.prism[0] = true;
+        assert!(w.prompt().contains("Tantangan"));
+        w.interact();
+        assert!(w.state.wave_active);
+        assert_eq!(w.enemies.len(), 3);
+    }
+
+    #[test]
+    fn echo_punya_cooldown_dan_prompt_tuning_muncul() {
+        let mut w = World::new();
+        w.player.pos = Vec2::new(PORTAL_X, PORTAL_Z);
+        w.explore();
+        assert!(w.explore_cd > 0.0);
+        w.explore();
+        assert!(w.toast_visible().contains("belum stabil"));
+        for _ in 0..130 {
+            w.update(0.05);
+        }
+        assert_eq!(w.explore_cd, 0.0);
+
+        let mut house = World::new();
+        house.player.pos = Vec2::new(42.3, -33.5);
+        assert!(house.prompt().contains("Meja Tuning"));
     }
 
     #[test]

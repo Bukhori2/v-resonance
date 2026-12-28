@@ -15,7 +15,7 @@ pub const RIVER_FLOW_SPEED: f32 = 1.8;
 /// Setelah sekian detik hanyut, item terdampar di tepi sisi pemain.
 pub const WASH_OUT_SECS: f32 = 4.0;
 /// Posisi z jembatan.
-pub const BRIDGE_Z: f32 = -8.0;
+pub const BRIDGE_Z: f32 = 24.0;
 /// Setengah panjang jembatan pada sumbu z (area yang bisa diseberangi).
 pub const BRIDGE_HALF_LENGTH: f32 = 1.6;
 
